@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.env
+.manus-logs/
+*.log
+*.gz
+crypto-dashboard-v8-full
+*.tar.gz

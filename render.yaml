@@ -1,0 +1,95 @@
+services:
+  - type: web
+    name: crypto-dashboard-v55
+    runtime: node
+    plan: standard
+    buildCommand: pnpm install && pnpm build
+    startCommand: pnpm start
+    healthCheckPath: /health
+    healthCheckInterval: 30
+    autoDeploy: true
+    envVars:
+      # ── 必填變數 ──
+      - key: NODE_ENV
+        value: production
+      
+      # ── JWT 簽章密鑰（必填，建議 32 字元以上）──
+      # 在 Render 控制台中設定此變數，不要在此檔案中暴露
+      - key: JWT_SECRET
+        sync: false
+      
+      # ── OpenAI / LLM 配置 ──
+      # 在 Render 控制台中設定以下變數
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: OPENAI_BASE_URL
+        value: https://api.openai.com/v1
+      - key: OPENAI_MODEL
+        value: gpt-4
+      - key: OPENAI_MODEL_FAST
+        value: gpt-3.5-turbo
+      - key: OPENAI_MODEL_BALANCED
+        value: gpt-4
+      - key: OPENAI_MODEL_DEEP
+        value: gpt-4-32k
+      
+      # ── 備選 LLM 供應商（可選）──
+      - key: SOXIO_API_KEY
+        sync: false
+      - key: LANYI_API_KEY
+        sync: false
+      
+      # ── 資料庫配置（可選）──
+      # 若使用 MySQL/TiDB，在 Render 控制台設定此變數
+      - key: DATABASE_URL
+        sync: false
+      
+      # ── OAuth 配置（可選）──
+      - key: OAUTH_SERVER_URL
+        sync: false
+      - key: OWNER_OPEN_ID
+        sync: false
+      
+      # ── 內建 Forge API（可選）──
+      - key: BUILT_IN_FORGE_API_URL
+        sync: false
+      - key: BUILT_IN_FORGE_API_KEY
+        sync: false
+      
+      # ── 前端配置（可選）──
+      - key: VITE_APP_ID
+        sync: false
+      - key: VITE_OAUTH_PORTAL_URL
+        sync: false
+      - key: VITE_FRONTEND_FORGE_API_URL
+        sync: false
+      - key: VITE_FRONTEND_FORGE_API_KEY
+        sync: false
+
+# ── 說明 ──
+# 此檔案定義了 Render 部署配置。
+#
+# 1. 必填變數（必須在 Render 控制台中設定）：
+#    - NODE_ENV: 應設為 "production"
+#    - JWT_SECRET: 建議使用 32 字元以上的隨機字串
+#
+# 2. 推薦變數（需要 LLM 功能時設定）：
+#    - OPENAI_API_KEY: 您的 OpenAI API 密鑰
+#    - OPENAI_BASE_URL: OpenAI API 端點
+#    - 各模型名稱變數
+#
+# 3. 可選變數（根據業務需求設定）：
+#    - DATABASE_URL: 若需要資料庫功能
+#    - OAUTH_SERVER_URL: 若需要使用者認證
+#    - 其他 API 密鑰與配置
+#
+# 4. 敏感資訊處理：
+#    - 所有 API 密鑰與敏感值應在 Render 控制台中設定
+#    - 不要在此檔案中硬編碼敏感值
+#    - 使用 "sync: false" 標記敏感變數，防止意外提交
+#
+# 5. 部署流程：
+#    - 將此檔案提交到 GitHub
+#    - 在 Render 中連接 GitHub 倉庫
+#    - Render 會自動讀取此配置並應用
+#    - 在 Render 控制台中補齊敏感變數
