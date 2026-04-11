@@ -1863,14 +1863,27 @@ export async function runAnalysis(symbol: string): Promise<AnalysisResult> {
         ? nearestBuy - paSlBuffer
         : nearestSell + paSlBuffer;
       const paRiskDist = Math.abs(close - paSl);
-      const paTp1 = paDirection === "long" ? nearestSell : nearestBuy;
+      // v5.6 FIX: TP1 方向安全檢查
+      // 做多時 TP1 必須 > close；做空時 TP1 必須 < close
+      // nearestSell 可能低於 close（過時數據），此時改用 ATR 動態目標
+      const rawPaTp1 = paDirection === "long" ? nearestSell : nearestBuy;
+      const minTp1Long  = close + Math.max(paRiskDist * 1.5, atr * 2);
+      const maxTp1Short = close - Math.max(paRiskDist * 1.5, atr * 2);
+      const paTp1 = paDirection === "long"
+        ? (rawPaTp1 > close ? rawPaTp1 : minTp1Long)   // TP1 必須高於市價
+        : (rawPaTp1 < close ? rawPaTp1 : maxTp1Short); // TP1 必須低於市價
       // TP2 修正：若有第二個 BSL/SSL，用它作為 TP2；否則用 TP1 + 1R（避免 TP2 僅比 TP1 多 2% 的問題）
       const sortedBsl = bslLevels.slice().sort((a, b) => a - b);
       const sortedSsl = sslLevels.slice().sort((a, b) => b - a);
-      const paTp2 = paDirection === "long"
+      const rawPaTp2 = paDirection === "long"
         ? (sortedBsl.length > 1 ? sortedBsl[1] : paTp1 + paRiskDist)
         : (sortedSsl.length > 1 ? sortedSsl[1] : paTp1 - paRiskDist);
-      const paRr = paRiskDist > 0 ? Math.abs(paTp1 - close) / paRiskDist : 1.5;
+      // TP2 同樣需要方向安全檢查
+      const paTp2 = paDirection === "long"
+        ? (rawPaTp2 > paTp1 ? rawPaTp2 : paTp1 + paRiskDist)  // TP2 必須高於 TP1
+        : (rawPaTp2 < paTp1 ? rawPaTp2 : paTp1 - paRiskDist); // TP2 必須低於 TP1
+      // RR 比：基於修正後的 TP1 重新計算（確保 >= 0）
+      const paRr = paRiskDist > 0 ? Math.max((paDirection === "long" ? paTp1 - close : close - paTp1) / paRiskDist, 0.1) : 1.5;
       return {
         direction: paDirection,
         entry: close,
@@ -2053,23 +2066,60 @@ export async function runAnalysis(symbol: string): Promise<AnalysisResult> {
     : direction === "short"
       ? Math.max(close, smcEntryMid ?? close)
       : undefined;
-  const strategyEntry = direction === "neutral" ? undefined : (preferredSmcSetup ? fangfangtuEntry : close);
+
+  // ── v5.6 FIX: 進場價合理性驗證 ──────────────────────────────────────────────
+  // 當 SMC Setup 的進場區間距市價超過 3%（過時數據），降級為當前市價
+  const MAX_ENTRY_DEVIATION_PCT = 0.03; // 3%
+  const smcEntryDeviation = smcEntryMid != null && close > 0
+    ? Math.abs((smcEntryMid - close) / close)
+    : 0;
+  const smcSetupIsStale = smcEntryDeviation > MAX_ENTRY_DEVIATION_PCT;
+  // 若 SMC Setup 過時，忽略它，改用動態計算
+  const useSmcSetup = preferredSmcSetup && !smcSetupIsStale;
+
+  const strategyEntry = direction === "neutral" ? undefined : (useSmcSetup ? fangfangtuEntry : close);
+
+  // SL：優先用 SMC Setup（若未過時），否則用動態 ATR-based SL
   const strategySl = direction === "long"
-    ? (preferredSmcSetup?.sl ?? finalSlLong)
+    ? (useSmcSetup ? (preferredSmcSetup!.sl ?? finalSlLong) : finalSlLong)
     : direction === "short"
-      ? (preferredSmcSetup?.sl ?? finalSlShort)
+      ? (useSmcSetup ? (preferredSmcSetup!.sl ?? finalSlShort) : finalSlShort)
       : undefined;
-  const strategyTp1 = direction === "long"
-    ? (preferredSmcSetup?.tp1 ?? dynamicTp1Long)
+
+  // TP1：優先用 SMC Setup（若未過時），否則用動態 TP
+  // 安全檢查：做多時 TP1 必須 > 進場價；做空時 TP1 必須 < 進場價
+  const rawTp1 = direction === "long"
+    ? (useSmcSetup ? (preferredSmcSetup!.tp1 ?? dynamicTp1Long) : dynamicTp1Long)
     : direction === "short"
-      ? (preferredSmcSetup?.tp1 ?? dynamicTp1Short)
+      ? (useSmcSetup ? (preferredSmcSetup!.tp1 ?? dynamicTp1Short) : dynamicTp1Short)
       : undefined;
-  const strategyTp2 = direction === "long"
-    ? (preferredSmcSetup?.tp2 ?? dynamicTp2Long)
+  const effectiveEntry = strategyEntry ?? close;
+  const effectiveSl = strategySl ?? (direction === "long" ? finalSlLong : finalSlShort);
+  const slDist2 = Math.abs(effectiveEntry - effectiveSl);
+  const strategyTp1 = rawTp1 == null ? undefined
+    : direction === "long" && rawTp1 <= effectiveEntry
+      ? effectiveEntry + Math.max(slDist2 * 1.5, atr * 2)  // TP1 必須高於進場價
+      : direction === "short" && rawTp1 >= effectiveEntry
+        ? effectiveEntry - Math.max(slDist2 * 1.5, atr * 2) // TP1 必須低於進場價
+        : rawTp1;
+
+  // TP2：同樣安全檢查
+  const rawTp2 = direction === "long"
+    ? (useSmcSetup ? (preferredSmcSetup!.tp2 ?? dynamicTp2Long) : dynamicTp2Long)
     : direction === "short"
-      ? (preferredSmcSetup?.tp2 ?? dynamicTp2Short)
+      ? (useSmcSetup ? (preferredSmcSetup!.tp2 ?? dynamicTp2Short) : dynamicTp2Short)
       : undefined;
-  const strategyRr = preferredSmcSetup?.rr_ratio ?? dynamicRr;
+  const strategyTp2 = rawTp2 == null ? undefined
+    : direction === "long" && rawTp2 <= (strategyTp1 ?? effectiveEntry)
+      ? (strategyTp1 ?? effectiveEntry) + slDist2  // TP2 必須高於 TP1
+      : direction === "short" && rawTp2 >= (strategyTp1 ?? effectiveEntry)
+        ? (strategyTp1 ?? effectiveEntry) - slDist2 // TP2 必須低於 TP1
+        : rawTp2;
+
+  // RR 比：基於修正後的進場/止損/TP1 重新計算
+  const finalRrLong  = slDist2 > 0 && strategyTp1 != null ? (strategyTp1 - effectiveEntry) / slDist2 : dynamicRr;
+  const finalRrShort = slDist2 > 0 && strategyTp1 != null ? (effectiveEntry - strategyTp1) / slDist2 : dynamicRr;
+  const strategyRr = direction === "long" ? Math.max(finalRrLong, 0.1) : direction === "short" ? Math.max(finalRrShort, 0.1) : (useSmcSetup ? (preferredSmcSetup!.rr_ratio ?? dynamicRr) : dynamicRr);
 
   // 市場環境自適應閾値：震盪市使用更寬鬆的止損（避免被掃止）
   const slMult = isRangingMarket ? 2.0 : 1.5;
